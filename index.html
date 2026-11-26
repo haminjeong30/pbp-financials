@@ -878,7 +878,7 @@ $('btn-sample').onclick=function(e){
 /* ===== Supplies & Maintenance ===== */
 HALIAS['3635glenside23']='363 Glenside';HALIAS['510eboulderab']='510 W Boulder A';HALIAS['1330westendave']='Westend UP';
 HALIAS['1405gumwood']='Gumwood';HALIAS['413nchestnutrooftop']='413 N Chestnut';HALIAS['4415canonwoodrd']='4415 Canonwood';HALIAS['5135wildroselane']='5135 Wild Rose Ln';
-var COST={sup:null,mnt:null,xl:null,busy:''};
+var COST={sup:null,mnt:null,chl:null,xl:null,busy:''};
 function numv(x){if(typeof x==='number')return x;var t=String(x==null?'':x).replace(/[$,\s]/g,'');return t===''?NaN:parseFloat(t)}
 function zipEntries(buf){
   var dv=new DataView(buf),u8=new Uint8Array(buf),e=-1,i,out={files:{},dv:dv,u8:u8};
@@ -1077,7 +1077,8 @@ function maintTextOld(name){
 function maintText(name){
   var m=M(),r=m.rows[name]||{},parts=[];
   var ts=tomSentence((m.jobs||{})[name]);if(ts)parts.push(ts);
-  AUTOD.forEach(function(x){if(x[0]!=='tm'&&+r[x[0]]>0)parts.push(x[1]+' '+fmt(+r[x[0]]))});
+  var cj=(m.chJobs||{})[name];if(cj&&cj.m)parts.push(cj.m.p);
+  AUTOD.forEach(function(x){if(x[0]!=='tm'&&!(x[0]==='ch'&&cj&&cj.m)&&+r[x[0]]>0)parts.push(x[1]+' '+fmt(+r[x[0]]))});
   return parts.join('\n');
 }
 function applyTom(){
@@ -1095,6 +1096,102 @@ function applyTom(){
     (m.notes[n]||(m.notes[n]={})).m=maintText(n);
   });
   save();COST.mnt=null;toast('Saved maintenance for '+Object.keys(acc).length+' properties');renderCosts();
+}
+/* ---- Charles (handyman + yard work) ---- */
+var CH_MAP={allegheny:'1280 Allegheny','31st':'115 N 31st',weber:'609 S Weber',highland:'20 Highland',willamette:'621 Willamette',boulder:'510 W Boulder A','23rd':'309 N 23rd St',glenside:'363 Glenside',cache:'710 E Cache la poudre',paradise:'714 Paradise Ln',ramona:'20 E Ramona',tapadero:'3865 Tapadero dr',pemberton:'5815 Pemberton'};
+var CH_SKIP=/^ca?nn?onwood$/;
+function chMatch(raw){
+  var n=norm(raw);
+  if(S.costAlias&&S.costAlias['ch:'+n]&&S.props.some(function(p){return p.name===S.costAlias['ch:'+n]}))return S.costAlias['ch:'+n];
+  var k=CH_MAP[n];if(k&&S.props.some(function(p){return p.name===k}))return k;
+  var t=tomMatch(raw);return t?t.p:'';
+}
+var CH_PAST=[[/\bgetting\b/g,'got'],[/\bchanging\b/g,'changed'],[/\bchange\b/g,'changed'],[/\bremove\b/g,'removed'],[/\bstore\b/g,'stored'],[/\bexchange\b/g,'exchanged'],[/\bfix\b/g,'fixed'],[/\bclean\b/g,'cleaned'],[/\bcheck\b/g,'checked'],[/\bpick up\b/g,'picked up'],[/\breplace\b/g,'replaced'],[/\brepair\b/g,'repaired'],[/\binstall\b/g,'installed'],[/\btake down\b/g,'took down'],[/\bspray\b/g,'sprayed'],[/\bunload\b/g,'unloaded'],[/\bdeliver\b/g,'delivered'],[/\bstack\b/g,'stacked']];
+function chClean(t){
+  t=t.replace(/^\s*unit\s*[a-z0-9]\s*[:\-]\s*/i,'').replace(/\b(drive time|drive home)\s+plus\s+/ig,'').replace(/\boverall\s+/ig,'').replace(/\s+/g,' ').trim();
+  return t.replace(/\bAC units\b/g,'AC unit');
+}
+function chItem(buf){
+  var m=buf.match(/^(\d{1,2}\/\d{1,2})\s*[-–:]\s*(.*)$/);if(!m)return null;
+  var all=m[2].match(/\$\s*[\d,]+(?:\.\d+)?/g)||[],a=parseFloat(all[all.length-1].replace(/[$,\s]/g,''));
+  var t=m[2].replace(/\s*=\s*\$\s*[\d,.]+\s*$/,'').replace(/\s*[-–]\s*\$\s*[\d,.]+\s*$/,'').replace(/\s*@\s*\$\s*[\d.]+\s*$/,'').replace(/\s*[-–]?\s*[\d.]+\s*hrs?\s*$/i,'').replace(/[\s,.-]+$/,'');
+  t=chClean(t);
+  return{d:m[1],t:t,a:r2(a),cat:/trash|\bbins?\b|\bmow|\btrim|weed|\byard|cobweb|raccoon|\bbear\b|haul|dispose|\bleaf|leaves|snow|sprinkler/i.test(t)?'l':'m'};
+}
+function chLabelL(t){
+  if(/^supplies\s*:/i.test(t))return'bought '+t.replace(/^supplies\s*:\s*/i,'');
+  if(/(put|take) out/i.test(t)&&/bin/i.test(t))return'put out trash bins';
+  if(/haul|dispose/i.test(t))return'hauled away trash';
+  if(/trash|raccoon|\bbear\b|bag/i.test(t)&&!/yard/i.test(t))return'trash cleanup';
+  if(/yard|mow|trim|weed|cobweb|leaf|leaves/i.test(t))return'yard refresh';
+  return t;
+}
+function chLabelM(t){
+  if(/^supplies\s*:/i.test(t))return'bought '+t.replace(/^supplies\s*:\s*/i,'');
+  var s=t;CH_PAST.forEach(function(x){s=s.replace(x[0],x[1])});return s;
+}
+function chPhrase(items,cat){
+  var order=[],cnt={};
+  items.forEach(function(it){var l=(cat==='l'?chLabelL:chLabelM)(it.t);if(!cnt[l]){cnt[l]=0;order.push(l)}cnt[l]++});
+  order=order.filter(function(l){var m=l.match(/^bought (.+)$/);return!(m&&order.some(function(o){return o!==l&&o.indexOf(m[1])>=0}))});
+  var ps=order.map(function(l){return l+(cnt[l]>1?' '+cnt[l]+'x':'')});
+  var t=ps.length>1?ps.slice(0,-1).join(', ')+' and '+ps[ps.length-1]:(ps[0]||'');
+  return'Charles '+t+'.';
+}
+function parseCharles(text){
+  var L=text.replace(/\r/g,'').split('\n'),hs=[],cur=null,buf=null,stated=null;
+  function num(x){return parseFloat(String(x).replace(/[$,\s]/g,''))}
+  L.forEach(function(line){
+    var s=line.trim();if(!s)return;
+    var hm=s.match(/^(.+?)\s*[-–]\s*\(\s*total:?\s*\$\s*([\d,]+(?:\.\d+)?)\s*\)/i);
+    if(hm){cur={raw:hm[1].trim(),total:num(hm[2]),items:[],dep:0};hs.push(cur);buf=null;return}
+    var tm=s.match(/^total due[^$]*\$\s*([\d,]+(?:\.\d+)?)/i)||s.match(/^total\s*\(usd\)[^$]*\$\s*([\d,]+(?:\.\d+)?)/i);
+    if(tm){stated=num(tm[1]);buf=null;return}
+    if(!cur)return;
+    if(s.charAt(0)==='('){var dm=s.match(/deposit[^$]*\$\s*([\d,.]+)/i);if(dm)cur.dep+=num(dm[1]);buf=null;return}
+    if(/^\d{1,2}\/\d{1,2}\s*[-–:]/.test(s))buf=s;else if(buf)buf+=' '+s;else return;
+    if(/\$\s*[\d,]+(?:\.\d+)?\s*$/.test(buf)){var it=chItem(buf);if(it)cur.items.push(it);buf=null}
+  });
+  var rows=[],skipped=[],idx={};
+  hs.forEach(function(h){
+    var sum=r2(h.items.reduce(function(a,i){return a+i.a},0)),warn=Math.abs(sum-h.dep-h.total)>0.005;
+    if(CH_SKIP.test(norm(h.raw))){skipped.push({raw:h.raw,total:h.total});return}
+    var prop=chMatch(h.raw);
+    ['m','l'].forEach(function(cat){
+      var its=h.items.filter(function(i){return i.cat===cat});if(!its.length)return;
+      var key=(prop||h.raw)+'|'+cat,a=r2(its.reduce(function(x,i){return x+i.a},0));
+      if(idx[key]!=null){var r=rows[idx[key]];r.items=r.items.concat(its);r.amt=r2(r.amt+a);r.raw+=' + '+h.raw;r.phrase=chPhrase(r.items,cat);r.warn=r.warn||warn;return}
+      idx[key]=rows.length;rows.push({raw:h.raw,prop:prop,cat:cat,items:its,amt:a,phrase:chPhrase(its,cat),warn:warn});
+    });
+  });
+  var kept=r2(rows.reduce(function(a,r){return a+r.amt},0)),left=r2(skipped.reduce(function(a,x){return a+x.total},0));
+  return{rows:rows,skipped:skipped,stated:stated,deps:r2(hs.reduce(function(a,h){return a+h.dep},0)),kept:kept};
+}
+function applyCharles(){
+  var m=M();m.chJobs=m.chJobs||{};var old=m.chJobs,nw={},rows=COST.chl.rows;
+  var touched={};Object.keys(old).forEach(function(n){touched[n]=1});
+  rows.forEach(function(j){if(j.prop)touched[j.prop]=1});
+  Object.keys(touched).forEach(function(n){
+    var r=m.rows[n]||(m.rows[n]=emptyRow());
+    if(old[n]&&old[n].l)r.ls=Math.max(0,r2((+r.ls||0)-old[n].l.a));
+    r.ch=0;
+  });
+  rows.forEach(function(j){
+    if(!j.prop||!(j.amt>0))return;
+    var r=m.rows[j.prop]||(m.rows[j.prop]=emptyRow()),e=nw[j.prop]=nw[j.prop]||{};
+    e[j.cat]={p:j.phrase.trim(),a:r2(j.amt)};
+    if(j.cat==='m')r.ch=r2((+r.ch||0)+j.amt);else r.ls=r2((+r.ls||0)+j.amt);
+    if(j.raw&&j.raw.indexOf(' + ')<0)S.costAlias['ch:'+norm(j.raw)]=j.prop;
+  });
+  m.chJobs=nw;
+  Object.keys(touched).forEach(function(n){
+    var nt=m.notes[n]||(m.notes[n]={});
+    nt.m=maintText(n);
+    var ls=(nt.l||'').split('\n').filter(function(x){return x&&!/^Charles /.test(x)});
+    if(nw[n]&&nw[n].l)ls.push(nw[n].l.p);
+    nt.l=ls.join('\n');
+  });
+  save();COST.chl=null;toast('Saved Charles for '+Object.keys(nw).length+' properties');renderCosts();
 }
 function renderCosts(){
   var m=M(),h='',opts=function(sel,skip){return(skip?'<option value="">'+skip+'</option>':'')+S.props.map(function(p){return'<option'+(p.name===sel?' selected':'')+'>'+esc(p.name)+'</option>'}).join('')};
@@ -1134,6 +1231,26 @@ function renderCosts(){
     '<div class="row" style="margin-top:8px"><button id="mnt-add" class="sm">Add a line</button><button class="pri" id="mnt-ok">Confirm and save maintenance</button><button id="mnt-cancel">Cancel</button></div>';
   }
   h+='</div>';
+  /* charles card */
+  h+='<div class="panel"><h2>Charles <span class="muted">· '+monthName(S.cur)+'</span></h2><p class="muted" style="margin:0 0 10px">Paste Charles’s invoice text. Repairs go on Maintenance. Yard and trash work goes on Landscaping with a count like “2x”. Saving replaces his charges for the properties in the message.</p>'+
+    '<textarea id="chl-text" rows="7" style="width:100%" placeholder="Paste Charles’s invoice here (the property sections with their dated lines)."></textarea><div class="row" style="margin-top:8px"><button class="pri" id="chl-parse">Read invoice</button></div>';
+  var cp=COST.chl;
+  if(cp){
+    var csum=r2(cp.rows.reduce(function(a,j){return a+(+j.amt||0)},0));
+    h+='<div class="wrap" style="margin-top:12px"><table><thead><tr><th>Charles wrote</th><th>Property</th><th>Goes on</th><th>Phrase on the invoice</th><th class="r">Amount</th><th></th></tr></thead><tbody>'+
+    cp.rows.map(function(j,i){
+      return'<tr><td>'+esc(j.raw)+(j.warn?' <span class="chip Sent" title="His lines do not add up to his stated total for this property (a deposit may be involved).">check total</span>':'')+'</td><td><select data-cj="'+i+'" data-f="prop"'+(j.prop?'':' style="border-color:var(--bad)"')+'>'+opts(j.prop,'— choose property —')+'</select></td>'+
+      '<td><select data-cj="'+i+'" data-f="cat"><option value="m"'+(j.cat==='m'?' selected':'')+'>Maintenance</option><option value="l"'+(j.cat==='l'?' selected':'')+'>Landscaping</option></select></td>'+
+      '<td><input data-cj="'+i+'" data-f="phrase" value="'+esc(j.phrase)+'" style="width:100%;min-width:320px"></td>'+
+      '<td class="r"><input class="n" data-cj="'+i+'" data-f="amt" type="number" step="0.01" value="'+j.amt+'"></td><td><button class="sm" data-cdel="'+i+'" aria-label="Remove">×</button></td></tr>';
+    }).join('')+'</tbody><tfoot><tr><td colspan="4">Going onto invoices'+(cp.stated!=null?' · Charles’s invoice total '+fmt(cp.stated):'')+'</td><td class="r" id="chl-sum">'+fmt(csum)+'</td><td></td></tr></tfoot></table></div>';
+    if(cp.skipped.length)h+='<p class="muted">Left out as you asked: '+cp.skipped.map(function(x){return esc(x.raw)+' '+fmt(x.total)}).join(', ')+'.'+(cp.deps?' His invoice also nets out '+fmt(cp.deps)+' in deposits.':'')+'</p>';
+    var inF={};cp.rows.forEach(function(x){if(x.prop)inF[x.prop]=1});
+    var lf=S.props.filter(function(p){return !inF[p.name]&&(+(m.rows[p.name]||{}).ch>0)});
+    if(lf.length)h+='<p class="muted">Not in this message, left as they are: '+lf.map(function(p){return esc(p.name)+' '+fmt(m.rows[p.name].ch)}).join(', ')+'</p>';
+    h+='<div class="row" style="margin-top:8px"><button class="pri" id="chl-ok">Confirm and save Charles</button><button id="chl-cancel">Cancel</button></div>';
+  }
+  h+='</div>';
   /* saved summary */
   var ts=0,tt=0;
   var rowsH=S.props.map(function(p){
@@ -1142,9 +1259,10 @@ function renderCosts(){
     return'<tr><td>'+esc(p.name)+'</td><td class="r">'+(cc?fmt(cc):'')+'</td><td class="r">'+(mt?fmt(mt):'')+'</td><td class="muted">'+(jb?jb+' job'+(jb>1?'s':'')+' from Tom':'')+'</td></tr>';
   }).join('');
   h+='<div class="panel"><h2>Saved for '+monthName(S.cur)+'</h2>'+(rowsH?'<div class="wrap"><table><thead><tr><th>Property</th><th class="r">Supplies</th><th class="r">Maintenance</th><th></th></tr></thead><tbody>'+rowsH+'</tbody><tfoot><tr><td>Total</td><td class="r">'+fmt(ts)+'</td><td class="r">'+fmt(tt)+'</td><td></td></tr></tfoot></table></div>':'<p class="muted">Nothing saved yet for this month.</p>')+'</div>';
-  var keep=$('mnt-text')?$('mnt-text').value:'';
+  var keep=$('mnt-text')?$('mnt-text').value:'',keepc=$('chl-text')?$('chl-text').value:'';
   $('page-costs').innerHTML=h;
   if(keep)$('mnt-text').value=keep;
+  if(keepc)$('chl-text').value=keepc;
 }
 (function(){
   var pg=$('page-costs');
@@ -1156,6 +1274,10 @@ function renderCosts(){
     else if(t.id==='sup-ok')applySupplies();
     else if(t.id==='sup-tabgo'){var tab=$('sup-tab').value;COST.xl.get(tab).then(function(rows){setSupRows(parseSupplies(rows),tab)})}
     else if(t.id==='mnt-parse'){var r=parseTom($('mnt-text').value);if(!r.jobs.length){toast('I could not find any charges in that text');return}COST.mnt=r;renderCosts()}
+    else if(t.id==='chl-parse'){var cr=parseCharles($('chl-text').value);if(!cr.rows.length){toast('I could not find any charges in that text');return}COST.chl=cr;renderCosts()}
+    else if(t.id==='chl-cancel'){COST.chl=null;renderCosts()}
+    else if(t.id==='chl-ok'){var cb=COST.chl.rows.filter(function(j){return j.amt>0&&!j.prop}).length;if(cb){toast(cb+' line(s) still need a property');return}applyCharles()}
+    else if(t.dataset.cdel!==undefined){COST.chl.rows.splice(+t.dataset.cdel,1);renderCosts()}
     else if(t.id==='mnt-cancel'){COST.mnt=null;renderCosts()}
     else if(t.id==='mnt-add'){COST.mnt.jobs.push({raw:'',prop:'',phrase:'',amt:0,note:'',assumed:false});renderCosts()}
     else if(t.id==='mnt-ok'){
@@ -1169,10 +1291,19 @@ function renderCosts(){
     var el=e.target;
     if(el.id==='f-sup'){loadSupFile(el.files[0]);el.value='';return}
     if(el.dataset.sr!==undefined){COST.sup.rows[+el.dataset.sr].prop=el.value;renderCosts();return}
+    if(el.dataset.cj!==undefined){var cj=COST.chl.rows[+el.dataset.cj];
+      if(el.dataset.f==='prop'){cj.prop=el.value;renderCosts()}
+      else if(el.dataset.f==='cat'){cj.cat=el.value;cj.phrase=chPhrase(cj.items,cj.cat);renderCosts()}
+      return}
     if(el.dataset.mj!==undefined&&el.dataset.f==='prop'){COST.mnt.jobs[+el.dataset.mj].prop=el.value;COST.mnt.jobs[+el.dataset.mj].assumed=false;renderCosts()}
   });
   pg.addEventListener('input',function(e){
-    var el=e.target;if(el.dataset.mj===undefined)return;
+    var el=e.target;
+    if(el.dataset.cj!==undefined){var q=COST.chl.rows[+el.dataset.cj];
+      if(el.dataset.f==='phrase')q.phrase=el.value;
+      else if(el.dataset.f==='amt'){q.amt=parseFloat(el.value)||0;var cs=$('chl-sum');if(cs)cs.textContent=fmt(r2(COST.chl.rows.reduce(function(a,x){return a+(+x.amt||0)},0)))}
+      return}
+    if(el.dataset.mj===undefined)return;
     var j=COST.mnt.jobs[+el.dataset.mj];
     if(el.dataset.f==='phrase')j.phrase=el.value;
     else if(el.dataset.f==='amt'){j.amt=parseFloat(el.value)||0;var s=$('mnt-sum');if(s)s.textContent=fmt(r2(COST.mnt.jobs.reduce(function(a,x){return a+(+x.amt||0)},0)))}
