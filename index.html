@@ -201,6 +201,7 @@ td{border-bottom:0}tbody tr{transition:filter .15s}tbody tr:hover{filter:brightn
 .dleg>div{display:flex;justify-content:space-between;padding:5px 0;font-size:13px}
 .legend .sw{border-radius:50%}
 .dwrap{display:flex;align-items:center;gap:40px;flex-wrap:wrap}.dwrap .donut{margin:0}.dwrap .dleg{flex:1;min-width:240px;max-width:420px}
+.sheet .cur{display:flex;align-items:center;justify-content:flex-end;gap:2px}.sheet .cur i{font-style:normal;color:#777}.sheet .cur .iv.num{width:90px}
 </style>
 </head>
 <body>
@@ -303,6 +304,14 @@ function migrate(s){
     if(!p.cleanPer){var c=s.cleaners.filter(function(x){return x.prop===p.name})[0];if(c)p.cleanPer=c.charge}
   });
   Object.keys(s.months).forEach(function(k){var m=s.months[k];if(!m.bookings)m.bookings={};if(!m.notes)m.notes={}});
+  Object.keys(s.months).forEach(function(k){var m=s.months[k];Object.keys(m.jobs||{}).forEach(function(n){
+    var nt=m.notes[n];if(!nt||!nt.m)return;var r=m.rows[n]||{},js=m.jobs[n];if(!js.length)return;
+    var old=[],nw=[];js.forEach(function(j){old.push((j.p?j.p+' ':'')+fmt(j.a))});
+    var ts=tomSentence(js);if(ts)nw.push(ts);
+    [['ch','Charles'],['hm','Handyman'],['mt','Maintenance'],['gu','Gutters']].forEach(function(x){if(+r[x[0]]>0){var q=x[1]+' '+fmt(+r[x[0]]);old.push(q);nw.push(q)}});
+    var jo=js.map(function(j){return(j.p?j.p+' ':'')+fmt(j.a)}).join('\n');
+    if((nt.m===old.join('\n')||nt.m===jo)&&nw.length)nt.m=nw.join('\n');
+  })});
   return s;
 }
 function load(){try{var t=localStorage.getItem('pbp_app_v1');if(t)return migrate(JSON.parse(t))}catch(e){}return migrate(seed())}
@@ -1052,9 +1061,22 @@ function parseTom(text){
   }
   return{jobs:jobs,stated:stated};
 }
-function maintText(name){
+function tomSentence(jobs){
+  var ps=(jobs||[]).map(function(j){return String(j.p||'').trim().replace(/^tom\s+/i,'').replace(/[.\s]+$/,'')}).filter(Boolean);
+  if(!ps.length)return'';
+  ps=ps.map(function(x,i){return i?x.charAt(0).toLowerCase()+x.slice(1):x});
+  var t=ps.length>1?ps.slice(0,-1).join(', ')+' and '+ps[ps.length-1]:ps[0];
+  return'Tom '+t+'.';
+}
+function maintTextOld(name){
   var m=M(),r=m.rows[name]||{},parts=[];
   ((m.jobs||{})[name]||[]).forEach(function(j){parts.push((j.p?j.p+' ':'')+fmt(j.a))});
+  AUTOD.forEach(function(x){if(x[0]!=='tm'&&+r[x[0]]>0)parts.push(x[1]+' '+fmt(+r[x[0]]))});
+  return parts.join('\n');
+}
+function maintText(name){
+  var m=M(),r=m.rows[name]||{},parts=[];
+  var ts=tomSentence((m.jobs||{})[name]);if(ts)parts.push(ts);
   AUTOD.forEach(function(x){if(x[0]!=='tm'&&+r[x[0]]>0)parts.push(x[1]+' '+fmt(+r[x[0]]))});
   return parts.join('\n');
 }
@@ -1205,20 +1227,20 @@ function invModel(i){
   return{i:i,p:p,r:r,rows:rows,amt:amt,cl:cl,comm:comm,sub:sub,sup:sup,mnt:mnt,lnd:lnd,oth:oth,due:r2(sub+oth),n:n};
 }
 function sheet(d,edit){
-  var p=d.p,co=coFor(p),n=d.n;
+  var p=d.p,co=coFor(p),n=d.n,nc=!(+p.cleanPer>0)&&!(d.cl>0),cs=nc?4:5;
   function id(x){return edit?' id="iv-'+x+'"':''}
-  function num(attr,v){return edit?'<input class="iv num" type="number" step="0.01" '+attr+' value="'+(+v||0)+'">':fmt(+v||0)}
+  function num(attr,v){return edit?'<span class="cur"><i>$</i><input class="iv num" type="number" step="0.01" '+attr+' value="'+(+v||0).toFixed(2)+'"></span>':fmt(+v||0)}
   var body='';
   d.rows.forEach(function(b,j){
     body+='<tr><td>'+(edit?'<input class="iv" data-bk="'+j+'" data-bf="d" value="'+esc(b.d)+'">':esc(b.d))+'</td>'+
-      '<td class="r gry">'+num('data-bk="'+j+'" data-bf="c"',b.c)+'</td>'+
+      (nc?'':'<td class="r gry">'+num('data-bk="'+j+'" data-bf="c"',b.c)+'</td>')+
       '<td class="r">'+num('data-bk="'+j+'" data-bf="a"',b.a)+'</td>'+
       '<td class="r gry"'+(edit?' id="iv-rc-'+j+'"':'')+'>'+fmt(r2((+b.a||0)*p.rate))+'</td>'+
       (edit?'<td class="xc"><button class="x" data-del="'+j+'" aria-label="Remove booking">×</button></td>':'')+'</tr>';
   });
-  if(!d.rows.length&&edit)body='<tr><td colspan="5" class="nb">No bookings listed yet. Import them, or add them with the button above. The totals below use the figures on the Properties page.</td></tr>';
+  if(!d.rows.length&&edit)body='<tr><td colspan="'+cs+'" class="nb">No bookings listed yet. Import them, or add them with the button above. The totals below use the figures on the Properties page.</td></tr>';
   function line(label,key,nk,amtv,desc,ph){
-    return'<div class="g4"><div>'+label+'</div><div></div><div class="r gry">'+(edit?'<input class="iv num" type="number" step="0.01" data-ex="'+key+'" value="'+amtv+'">':fmt(amtv))+'</div><div></div></div>'+
+    return'<div class="g4"><div>'+label+'</div><div></div><div class="r gry">'+(edit?'<span class="cur"><i>$</i><input class="iv num" type="number" step="0.01" data-ex="'+key+'" value="'+(+amtv||0).toFixed(2)+'"></span>':fmt(amtv))+'</div><div></div></div>'+
       '<div class="g4"><div class="desc" style="grid-column:1/3">'+(edit?'<textarea class="iv desc" rows="2" data-n="'+nk+'" placeholder="'+ph+'">'+esc(desc)+'</textarea>':esc(desc))+'</div></div>';
   }
   return'<div class="sheet"><div class="sh-bar"></div><div class="sh-in">'+
@@ -1227,9 +1249,9 @@ function sheet(d,edit){
     '<div class="sh-h1">Invoice</div>'+
     '<div class="sh-grid"><div><b>Invoice for</b><span'+id('fortxt')+'>'+esc(p.invFor||p.owner)+'</span></div><div><b>Payable to</b><span>'+esc(co.payable)+'</span></div><div><b>Invoice Month &amp; Year</b><span>'+monthName(S.cur)+'</span></div>'+
     '<div><b>Commission Rate</b><span>'+r2(p.rate*100)+'%</span></div><div><b>Property</b><span class="pn">'+esc(p.name)+'</span></div></div></div>'+
-    '<div style="padding:0 40px"><table><thead><tr><th>Date</th><th class="r">Cleaning</th><th class="r">Amount</th><th class="r">Commission</th>'+(edit?'<th></th>':'')+'</tr></thead><tbody>'+body+
-    '<tr class="tot"><td>Total</td><td class="r gry"'+id('tcl')+'>'+fmt(d.cl)+'</td><td class="r gry"'+id('tam')+'>'+fmt(d.amt)+'</td><td class="r"><b'+id('tco')+'>'+fmt(d.comm)+'</b></td>'+(edit?'<td></td>':'')+'</tr></tbody></table>'+
-    '<div class="g4"><div class="gold r" style="grid-column:1/4">Bookings/Cleaning Subtotal</div><div class="r"><b'+id('sub')+'>'+fmt(d.sub)+'</b></div></div>'+
+    '<div style="padding:0 40px"><table><thead><tr><th>Date</th>'+(nc?'':'<th class="r">Cleaning</th>')+'<th class="r">Amount</th><th class="r">Commission</th>'+(edit?'<th></th>':'')+'</tr></thead><tbody>'+body+
+    '<tr class="tot"><td>Total</td>'+(nc?'':'<td class="r gry"'+id('tcl')+'>'+fmt(d.cl)+'</td>')+'<td class="r gry"'+id('tam')+'>'+fmt(d.amt)+'</td><td class="r"><b'+id('tco')+'>'+fmt(d.comm)+'</b></td>'+(edit?'<td></td>':'')+'</tr></tbody></table>'+
+    '<div class="g4"><div class="gold r" style="grid-column:1/4">'+(nc?'Bookings Subtotal':'Bookings/Cleaning Subtotal')+'</div><div class="r"><b'+id('sub')+'>'+fmt(d.sub)+'</b></div></div>'+
     line('Supplies','cc','s',d.sup,n.s||'','List what was bought')+
     line('Maintenance','mnt','m',d.mnt,n.m||'','What was fixed or serviced')+
     line('Landscaping','ls','l',d.lnd,n.l||'','')+
