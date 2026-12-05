@@ -202,6 +202,7 @@ td{border-bottom:0}tbody tr{transition:filter .15s}tbody tr:hover{filter:brightn
 .legend .sw{border-radius:50%}
 .dwrap{display:flex;align-items:center;gap:40px;flex-wrap:wrap}.dwrap .donut{margin:0}.dwrap .dleg{flex:1;min-width:240px;max-width:420px}
 .sheet .cur{display:flex;align-items:center;justify-content:flex-end;gap:2px}.sheet .cur i{font-style:normal;color:#777}.sheet .cur .iv.num{width:90px}
+.sheet td>.muted{display:inline-block;width:16px;font-weight:700}.sheet td>.muted+input.iv{width:calc(100% - 22px)}
 </style>
 </head>
 <body>
@@ -299,6 +300,7 @@ function migrate(s){
   s.props.forEach(function(p){
     if(p.email===undefined)p.email='';
     if(p.cleanPer===undefined)p.cleanPer=0;
+    if(p.into===undefined)p.into=(p.name==='510 W Boulder B')?'510 W Boulder A':'';
     delete p.chRef;if(p.noComm===undefined)p.noComm=/^(710 E Cache la poudre|510 W Boulder [AB]|609 S Weber|4415 Canonwood)$/.test(p.name);
     if(p.co===undefined)p.co=coGuess(p.name);
     if(p.invFor===undefined)p.invFor='';
@@ -1344,21 +1346,31 @@ function greet(owner){
 }
 var INV_SEL=null,MSG_EDITED=false;
 var AUTOD=[['ch','Charles'],['tm','TOM'],['hm','Handyman'],['mt','Maintenance'],['gu','Gutters']];
+function sibOf(p){var n=p.name.replace(/ A$/,' B');return n!==p.name?S.props.filter(function(q){return q.name===n})[0]:null}
+function kids(p){return S.props.filter(function(q){return q.into===p.name})}
+function bPart(p,k){
+  var m=M(),t=0;kids(p).forEach(function(q){var r=m.rows[q.name]||{};
+    t+=k==='mnt'?(+r.ch||0)+(+r.gu||0)+(+r.tm||0)+(+r.hm||0)+(+r.mt||0):(+r[k]||0)});
+  return r2(t);
+}
 function invModel(i){
-  var p=S.props[i],m=M(),r=m.rows[p.name]||(m.rows[p.name]=emptyRow()),rows=m.bookings[p.name]||[];
-  var amt=0,cl=0;
-  if(rows.length){rows.forEach(function(b){amt+=+b.a||0;cl+=+b.c||0})}else{amt=+r.g||0;cl=+r.cl||0}
-  amt=r2(amt);cl=r2(cl);
-  var comm0=r2(amt*p.rate),comm=p.noComm?0:comm0,sub=subRound(comm+cl);
-  var mnt=r2((+r.ch||0)+(+r.gu||0)+(+r.tm||0)+(+r.hm||0)+(+r.mt||0));
-  var sup=+r.cc||0,lnd=+r.ls||0,oth=r2(sup+mnt+lnd);
+  var p=S.props[i],m=M(),r=m.rows[p.name]||(m.rows[p.name]=emptyRow());
+  var group=[p].concat(kids(p)),amt=0,cl=0,comm0=0,comm=0,rows=[],sup=0,mnt=0,lnd=0;
+  group.forEach(function(q){
+    var rq=m.rows[q.name]||(m.rows[q.name]=emptyRow()),bk=m.bookings[q.name]||[],a=0,c=0,tag=group.length>1?q.name.replace(/^.*\s/,''):'';
+    if(bk.length){bk.forEach(function(b,j){a+=+b.a||0;c+=+b.c||0;rows.push({d:b.d,a:b.a,c:b.c,_n:q.name,_j:j,_r:q.rate,_t:tag})})}else{a=+rq.g||0;c=+rq.cl||0}
+    a=r2(a);c=r2(c);amt+=a;cl+=c;var c0=r2(a*q.rate);comm0+=c0;if(!q.noComm)comm+=c0;
+    mnt+=(+rq.ch||0)+(+rq.gu||0)+(+rq.tm||0)+(+rq.hm||0)+(+rq.mt||0);sup+=+rq.cc||0;lnd+=+rq.ls||0;
+  });
+  amt=r2(amt);cl=r2(cl);comm0=r2(comm0);comm=r2(comm);mnt=r2(mnt);sup=r2(sup);lnd=r2(lnd);
+  var sub=subRound(comm+cl),oth=r2(sup+mnt+lnd);
   var n=m.notes[p.name]||(m.notes[p.name]={});
   if(n.m===undefined&&mnt>0){
     var parts=[];AUTOD.forEach(function(x){if(+r[x[0]]>0)parts.push(x[1]+' '+fmt(+r[x[0]]))});
     n.m=parts.join(', ');
   }
-  var ref=p.noComm?comm0:0;
-  return{i:i,p:p,r:r,rows:rows,amt:amt,cl:cl,comm:comm,sub:sub,sup:sup,mnt:mnt,lnd:lnd,oth:oth,ref:ref,due:r2(sub+oth),n:n};
+  var ref=r2(comm0-comm),title=group.length>1?p.name+' & '+group.slice(1).map(function(q){return q.name.replace(/^.*\s/,'')}).join(' & '):p.name;
+  return{i:i,p:p,r:r,rows:rows,amt:amt,cl:cl,comm:comm,sub:sub,sup:sup,mnt:mnt,lnd:lnd,oth:oth,ref:ref,due:r2(sub+oth),n:n,title:title,combined:group.length>1,nm:group.every(function(q){return q.noComm})};
 }
 function sheet(d,edit){
   var p=d.p,co=coFor(p),n=d.n,nc=!(+p.cleanPer>0)&&!(d.cl>0),cs=nc?4:5;
@@ -1366,11 +1378,12 @@ function sheet(d,edit){
   function num(attr,v){return edit?'<span class="cur"><i>$</i><input class="iv num" type="number" step="0.01" '+attr+' value="'+(+v||0).toFixed(2)+'"></span>':fmt(+v||0)}
   var body='';
   d.rows.forEach(function(b,j){
-    body+='<tr><td>'+(edit?'<input class="iv" data-bk="'+j+'" data-bf="d" value="'+esc(b.d)+'">':esc(b.d))+'</td>'+
-      (nc?'':'<td class="r gry">'+num('data-bk="'+j+'" data-bf="c"',b.c)+'</td>')+
-      '<td class="r">'+num('data-bk="'+j+'" data-bf="a"',b.a)+'</td>'+
-      '<td class="r gry"'+(edit?' id="iv-rc-'+j+'"':'')+'>'+fmt(r2((+b.a||0)*p.rate))+'</td>'+
-      (edit?'<td class="xc"><button class="x" data-del="'+j+'" aria-label="Remove booking">×</button></td>':'')+'</tr>';
+    var at='data-bk="'+b._j+'" data-bs="'+esc(b._n)+'"',tg=b._t?'<span class="muted">'+esc(b._t)+'</span> ':'';
+    body+='<tr><td>'+tg+(edit?'<input class="iv" '+at+' data-bf="d" value="'+esc(b.d)+'">':esc(b.d))+'</td>'+
+      (nc?'':'<td class="r gry">'+num(at+' data-bf="c"',b.c)+'</td>')+
+      '<td class="r">'+num(at+' data-bf="a"',b.a)+'</td>'+
+      '<td class="r gry"'+(edit?' id="iv-rc-'+j+'"':'')+'>'+fmt(r2((+b.a||0)*b._r))+'</td>'+
+      (edit?'<td class="xc"><button class="x" data-del="'+b._j+'" data-ds="'+esc(b._n)+'" aria-label="Remove booking">×</button></td>':'')+'</tr>';
   });
   if(!d.rows.length&&edit)body='<tr><td colspan="'+cs+'" class="nb">No bookings listed yet. Import them, or add them with the button above. The totals below use the figures on the Properties page.</td></tr>';
   function line(label,key,nk,amtv,desc,ph){
@@ -1382,10 +1395,10 @@ function sheet(d,edit){
     '<div class="sh-addr">'+esc(co.a1)+'<br>'+esc(co.a2)+'<br>'+esc(co.phone)+'</div>'+
     '<div class="sh-h1">Invoice</div>'+
     '<div class="sh-grid"><div><b>Invoice for</b><span'+id('fortxt')+'>'+esc(p.invFor||p.owner)+'</span></div><div><b>Payable to</b><span>'+esc(co.payable)+'</span></div><div><b>Invoice Month &amp; Year</b><span>'+monthName(S.cur)+'</span></div>'+
-    '<div><b>Commission Rate</b><span>'+r2(p.rate*100)+'%</span></div><div><b>Property</b><span class="pn">'+esc(p.name)+'</span></div></div></div>'+
+    '<div><b>Commission Rate</b><span>'+r2(p.rate*100)+'%</span></div><div><b>Property</b><span class="pn">'+esc(d.title)+'</span></div></div></div>'+
     '<div style="padding:0 40px"><table><thead><tr><th>Date</th>'+(nc?'':'<th class="r">Cleaning</th>')+'<th class="r">Amount</th><th class="r">Commission</th>'+(edit?'<th></th>':'')+'</tr></thead><tbody>'+body+
-    '<tr class="tot"><td>Total</td>'+(nc?'':'<td class="r gry"'+id('tcl')+'>'+fmt(d.cl)+'</td>')+'<td class="r gry"'+id('tam')+'>'+fmt(d.amt)+'</td><td class="r">'+(d.p.noComm?'<span class="gry" style="font-style:italic"'+id('tco')+'>'+fmt(d.ref)+' (reference)</span>':'<b'+id('tco')+'>'+fmt(d.comm)+'</b>')+'</td>'+(edit?'<td></td>':'')+'</tr></tbody></table>'+
-    '<div class="g4"><div class="gold r" style="grid-column:1/4">'+(d.p.noComm?(nc?'Subtotal (no commission charged)':'Cleaning Subtotal (no commission charged)'):nc?'Bookings Subtotal':'Bookings/Cleaning Subtotal')+'</div><div class="r"><b'+id('sub')+'>'+fmt(d.sub)+'</b></div></div>'+
+    '<tr class="tot"><td>Total</td>'+(nc?'':'<td class="r gry"'+id('tcl')+'>'+fmt(d.cl)+'</td>')+'<td class="r gry"'+id('tam')+'>'+fmt(d.amt)+'</td><td class="r">'+(d.nm?'<span class="gry" style="font-style:italic"'+id('tco')+'>'+fmt(d.ref)+' (reference)</span>':'<b'+id('tco')+'>'+fmt(d.comm)+'</b>')+'</td>'+(edit?'<td></td>':'')+'</tr></tbody></table>'+
+    '<div class="g4"><div class="gold r" style="grid-column:1/4">'+(d.nm?(nc?'Subtotal (no commission charged)':'Cleaning Subtotal (no commission charged)'):nc?'Bookings Subtotal':'Bookings/Cleaning Subtotal')+'</div><div class="r"><b'+id('sub')+'>'+fmt(d.sub)+'</b></div></div>'+
     line('Supplies','cc','s',d.sup,n.s||'','List what was bought')+
     line('Maintenance','mnt','m',d.mnt,n.m||'','What was fixed or serviced')+
     line('Landscaping','ls','l',d.lnd,n.l||'','')+
@@ -1393,13 +1406,13 @@ function sheet(d,edit){
     '<div class="due"><div class="l">Total Amount due</div><div class="v"'+id('due')+'>'+fmt(d.due)+'</div></div></div></div>';
 }
 function defMail(d){
-  return'Hi '+greet(d.p.invFor||d.p.owner)+',\n\nAttached is your '+monthName(S.cur)+' invoice for '+d.p.name+'. The total due is '+fmt(d.due)+'.\n\nLet me know if you have any questions about the charges.\n\nThank you,\n'+coFor(d.p).payable;
+  return'Hi '+greet(d.p.invFor||d.p.owner)+',\n\nAttached is your '+monthName(S.cur)+' invoice for '+d.title+'. The total due is '+fmt(d.due)+'.\n\nLet me know if you have any questions about the charges.\n\nThank you,\n'+coFor(d.p).payable;
 }
 function autosize(t){t.style.height='auto';t.style.height=t.scrollHeight+'px'}
 function renderInvoices(){
   if(!S.props.length){$('page-invoices').innerHTML='<div class="panel"><b>No properties yet.</b> Add one on the Properties page, or restore a backup from the sidebar.</div>';return}
   if(INV_SEL===null||INV_SEL>=S.props.length){
-    INV_SEL=0;for(var i=0;i<S.props.length;i++){if(invModel(i).due>0){INV_SEL=i;break}}
+    INV_SEL=0;for(var i=0;i<S.props.length;i++){if(!S.props[i].into&&invModel(i).due>0){INV_SEL=i;break}}
   }
   $('page-invoices').innerHTML='<div class="inv-wrap"><div class="panel iv-listwrap"><h2>'+monthName(S.cur)+'</h2><div class="muted" id="iv-prog" style="margin-bottom:8px"></div><button class="sm" id="iv-printall" style="margin-bottom:8px">Review all (one PDF)</button><div id="iv-list"></div></div><div id="iv-detail"></div></div>';
   renderInvList();renderInvDetail();
@@ -1407,20 +1420,21 @@ function renderInvoices(){
 function renderInvList(){
   var m=M(),sent=0,tot=0;
   var h=S.props.map(function(p,i){
+    if(p.into)return'';
     var d=invModel(i),st=m.rows[p.name].st;
     if(d.due>0){tot++;if(st!=='Draft')sent++}
-    return'<button class="il'+(i===INV_SEL?' on':'')+'" data-il="'+i+'"><span><b>'+esc(p.name)+'</b><br><small class="muted">'+esc(p.owner)+(p.co==='hostline'?' · Hostline':'')+'</small></span><span class="r">'+(d.due?fmt(d.due):'<small class="muted">No bookings</small>')+'<br><span class="chip '+st+'">'+st+'</span></span></button>';
+    return'<button class="il'+(i===INV_SEL?' on':'')+'" data-il="'+i+'"><span><b>'+esc(d.title)+'</b><br><small class="muted">'+esc(p.owner)+(p.co==='hostline'?' · Hostline':'')+'</small></span><span class="r">'+(d.due?fmt(d.due):'<small class="muted">No bookings</small>')+'<br><span class="chip '+st+'">'+st+'</span></span></button>';
   }).join('');
   $('iv-list').innerHTML=h;
   $('iv-prog').textContent=sent+' of '+tot+' invoices sent or paid';
 }
 function renderInvDetail(){
   var d=invModel(INV_SEL),p=d.p,r=d.r;
-  var subj=monthName(S.cur)+' invoice - '+p.name;
-  var h='<div class="panel"><div class="row" style="justify-content:space-between"><div><b>'+esc(p.name)+'</b> <span class="muted">'+esc(p.owner)+'</span></div>'+
+  var subj=monthName(S.cur)+' invoice - '+d.title;
+  var h='<div class="panel"><div class="row" style="justify-content:space-between"><div><b>'+esc(d.title)+'</b> <span class="muted">'+esc(p.owner)+'</span></div>'+
     '<div class="row"><label class="row muted">Status <select id="iv-st">'+['Draft','Sent','Paid'].map(function(s){return'<option'+(r.st===s?' selected':'')+'>'+s+'</option>'}).join('')+'</select></label><button class="pri" id="iv-pdf">Save as PDF</button><button id="iv-next">Next invoice</button></div></div>'+
     '<div class="muted" style="margin-top:6px">In the print window, set the destination to Save as PDF. The file name is filled in for you.</div></div>'+
-    '<div class="panel row"><button id="iv-add">Add booking</button><label class="row muted">Cleaning fee per stay <input type="number" step="0.01" style="width:90px" id="iv-cp" value="'+(p.cleanPer||0)+'"></label><button id="iv-applycp">Apply to all stays</button><label class="chk"><input type="checkbox" id="iv-chref"'+(p.noComm?' checked':'')+'>No commission charged (shown for reference only)</label><span class="muted">Amounts and dates in the invoice are editable.</span></div>'+
+    '<div class="panel row"><button id="iv-add">Add booking</button><label class="row muted">Cleaning fee per stay <input type="number" step="0.01" style="width:90px" id="iv-cp" value="'+(p.cleanPer||0)+'"></label><button id="iv-applycp">Apply to all stays</button>'+(sibOf(p)?'<label class="chk"><input type="checkbox" id="iv-comb"'+(sibOf(p).into===p.name?' checked':'')+'>Combine '+esc(sibOf(p).name)+' into this invoice</label>':'')+'<label class="chk"><input type="checkbox" id="iv-chref"'+(p.noComm?' checked':'')+'>No commission charged (shown for reference only)</label><span class="muted">Amounts and dates in the invoice are editable.</span></div>'+
     '<div class="panel row"><label class="row muted">Invoice header <select id="iv-co">'+Object.keys(S.companies).map(function(k){return'<option value="'+k+'"'+(p.co===k?' selected':'')+'>'+esc(S.companies[k].label||k)+'</option>'}).join('')+'</select></label><label class="row muted">Invoice for <input id="iv-for" style="width:260px" value="'+esc(p.invFor||'')+'" placeholder="'+esc(p.owner)+'"></label></div>'+
     '<div class="sheetbox">'+sheet(d,true)+'</div>'+
     '<div class="panel"><h2>Email draft</h2><div class="maps" style="grid-template-columns:1fr 1fr"><label>To<input id="mail-to" type="email" value="'+esc(p.email||'')+'" placeholder="owner@email.com"></label><label>Subject<input id="mail-subj" value="'+esc(subj)+'"></label></div>'+
@@ -1436,12 +1450,12 @@ function renderInvDetail(){
 }
 function refreshInv(){
   var d=invModel(INV_SEL),p=d.p;
-  d.rows.forEach(function(b,j){var e=$('iv-rc-'+j);if(e)e.textContent=fmt(r2((+b.a||0)*p.rate))});
-  [['tcl',d.cl],['tam',d.amt],['tco',d.p.noComm?d.ref:d.comm],['sub',d.sub],['oth',d.oth],['due',d.due]].forEach(function(x){var e=$('iv-'+x[0]);if(e)e.textContent=fmt(x[1])+(x[0]==='tco'&&d.p.noComm?' (reference)':'')});
+  d.rows.forEach(function(b,j){var e=$('iv-rc-'+j);if(e)e.textContent=fmt(r2((+b.a||0)*b._r))});
+  [['tcl',d.cl],['tam',d.amt],['tco',d.nm?d.ref:d.comm],['sub',d.sub],['oth',d.oth],['due',d.due]].forEach(function(x){var e=$('iv-'+x[0]);if(e)e.textContent=fmt(x[1])+(x[0]==='tco'&&d.nm?' (reference)':'')});
   renderInvList();
   if(!MSG_EDITED&&$('mail-body'))$('mail-body').value=defMail(d);
 }
-function fileBase(p){return monthName(S.cur).replace(' ','_')+'_Invoice_'+p.name.replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'')}
+function fileBase(p,t){return monthName(S.cur).replace(' ','_')+'_Invoice_'+(t||p.name).replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'')}
 function printInvoices(idxs,fname){
   $('print-root').innerHTML=idxs.map(function(i){return sheet(invModel(i),false)}).join('');
   var old=document.title;document.title=fname;
@@ -1453,7 +1467,7 @@ function onInvClick(e){
   var t=e.target.closest('button');if(!t)return;
   var p=S.props[INV_SEL],m=M();
   if(t.dataset.il!==undefined){INV_SEL=+t.dataset.il;MSG_EDITED=false;renderInvList();renderInvDetail();return}
-  if(t.dataset.del!==undefined){m.bookings[p.name].splice(+t.dataset.del,1);syncRows(p.name);save();renderInvDetail();renderInvList();return}
+  if(t.dataset.del!==undefined){var dn=t.dataset.ds||p.name;m.bookings[dn].splice(+t.dataset.del,1);syncRows(dn);save();renderInvDetail();renderInvList();return}
   switch(t.id){
     case'iv-add':
       if(!m.bookings[p.name])m.bookings[p.name]=[];
@@ -1461,12 +1475,12 @@ function onInvClick(e){
       var ins=document.querySelectorAll('#iv-detail input[data-bf="d"]');if(ins.length)ins[ins.length-1].focus();
       break;
     case'iv-applycp':
-      (m.bookings[p.name]||[]).forEach(function(b){b.c=b.x?0:(p.cleanPer||0)});syncRows(p.name);save();renderInvDetail();renderInvList();toast('Cleaning fee applied to all stays');
+      [p].concat(kids(p)).forEach(function(q){(m.bookings[q.name]||[]).forEach(function(b){b.c=b.x?0:(q.cleanPer||p.cleanPer||0)});syncRows(q.name)});save();renderInvDetail();renderInvList();toast('Cleaning fee applied to all stays');
       break;
-    case'iv-pdf':printInvoices([INV_SEL],fileBase(p));break;
-    case'iv-next':INV_SEL=(INV_SEL+1)%S.props.length;MSG_EDITED=false;renderInvList();renderInvDetail();break;
+    case'iv-pdf':printInvoices([INV_SEL],fileBase(p,invModel(INV_SEL).title));break;
+    case'iv-next':do{INV_SEL=(INV_SEL+1)%S.props.length}while(S.props[INV_SEL].into);MSG_EDITED=false;renderInvList();renderInvDetail();break;
     case'iv-printall':
-      var idx=[];S.props.forEach(function(q,i){if(invModel(i).due>0)idx.push(i)});
+      var idx=[];S.props.forEach(function(q,i){if(!q.into&&invModel(i).due>0)idx.push(i)});
       if(!idx.length){toast('No invoices with amounts yet');break}
       printInvoices(idx,monthName(S.cur).replace(' ','_')+'_Invoices_All');
       break;
@@ -1486,12 +1500,13 @@ function onInvClick(e){
 function onInvInput(e){
   var el=e.target,p=S.props[INV_SEL],m=M(),r=m.rows[p.name];
   if(el.dataset.bk!==undefined){
-    var b=(m.bookings[p.name]||[])[+el.dataset.bk];if(!b)return;
+    var bn=el.dataset.bs||p.name,b=(m.bookings[bn]||[])[+el.dataset.bk];if(!b)return;
     var f=el.dataset.bf;if(f==='d')b.d=el.value;else b[f]=parseFloat(el.value)||0;
-    syncRows(p.name);
+    syncRows(bn);
   }else if(el.dataset.ex){
     var v=parseFloat(el.value)||0,k=el.dataset.ex;
-    if(k==='mnt'){var o=(+r.ch||0)+(+r.gu||0)+(+r.tm||0)+(+r.hm||0);r.mt=Math.max(0,r2(v-o))}else r[k]=v;
+    var bp=bPart(p,k);
+    if(k==='mnt'){var o=(+r.ch||0)+(+r.gu||0)+(+r.tm||0)+(+r.hm||0);r.mt=Math.max(0,r2(v-bp-o))}else r[k]=r2(v-bp);
   }else if(el.dataset.n){
     m.notes[p.name][el.dataset.n]=el.value;if(el.tagName==='TEXTAREA')autosize(el);
   }else if(el.id==='iv-for'){p.invFor=el.value;var ts=$('iv-fortxt');if(ts)ts.textContent=p.invFor||p.owner}
@@ -1503,13 +1518,14 @@ function onInvInput(e){
 }
 function onInvChange(e){
   var el=e.target,p=S.props[INV_SEL],r=M().rows[p.name];
-  if(el.id==='iv-st'){r.st=el.value;save();renderInvList();return}
+  if(el.id==='iv-st'){r.st=el.value;kids(p).forEach(function(q){(M().rows[q.name]||(M().rows[q.name]=emptyRow())).st=el.value});save();renderInvList();return}
   if(el.id==='iv-co'){p.co=el.value;save();MSG_EDITED=false;renderInvDetail();renderInvList();return}
+  if(el.id==='iv-comb'){var sb=sibOf(p);sb.into=el.checked?p.name:'';if(el.checked){var rs=M().rows[sb.name]||(M().rows[sb.name]=emptyRow());rs.st=r.st}save();MSG_EDITED=false;renderInvList();renderInvDetail();return}
   if(el.id==='iv-chref'){var pp=S.props[INV_SEL];pp.noComm=el.checked;save();renderInvDetail();renderInvList();return}
   if(el.id==='iv-round'){S.roundDown=el.checked;save();renderInvDetail();renderInvList();return}
   if(el.dataset.co){var kk=el.dataset.co.split('.');S.companies[kk[0]][kk[1]]=el.value;save();renderInvDetail();return}
   if(el.dataset.ex==='mnt'){
-    var o=(+r.ch||0)+(+r.gu||0)+(+r.tm||0)+(+r.hm||0);
+    var o=(+r.ch||0)+(+r.gu||0)+(+r.tm||0)+(+r.hm||0)+bPart(p,'mnt')-(+r.mt||0)*0;
     if(parseFloat(el.value)<o-0.005){toast('Maintenance can’t go below Charles, TOM, handyman and gutters ('+fmt(o)+'). Change those on the Properties page.');renderInvDetail()}
   }
 }
