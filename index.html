@@ -299,6 +299,7 @@ function migrate(s){
   s.props.forEach(function(p){
     if(p.email===undefined)p.email='';
     if(p.cleanPer===undefined)p.cleanPer=0;
+    if(p.chRef===undefined)p.chRef=/^(710 E Cache la poudre|510 W Boulder [AB]|609 S Weber|4415 Canonwood)$/.test(p.name);
     if(p.co===undefined)p.co=coGuess(p.name);
     if(p.invFor===undefined)p.invFor='';
     if(!p.cleanPer){var c=s.cleaners.filter(function(x){return x.prop===p.name})[0];if(c)p.cleanPer=c.charge}
@@ -379,11 +380,15 @@ function r2(n){return Math.round(n*100)/100}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function toast(t){var e=$('toast');e.textContent=t;e.classList.add('show');setTimeout(function(){e.classList.remove('show')},2600)}
 
-function calc(r,rate){var comm=r2((r.g||0)*rate),ex=0,cl=+r.cl||0;EXP.forEach(function(k){ex+=+r[k[0]]||0});return{comm:comm,ex:r2(ex),inv:r2(subRound(comm+cl)+(ex-cl))}}
+function refAmt(p,r,m){
+  if(!p||!p.chRef||!r)return 0;m=m||M();var cj=(m.chJobs||{})[p.name];
+  return r2((+r.ch||0)+((cj&&cj.l)?+cj.l.a||0:0));
+}
+function calc(r,rate,ref){var comm=r2((r.g||0)*rate),ex=0,cl=+r.cl||0;EXP.forEach(function(k){ex+=+r[k[0]]||0});return{comm:comm,ex:r2(ex),ref:ref||0,inv:r2(subRound(comm+cl)+(ex-cl)-(ref||0))}}
 function totals(k){
   var m=S.months[k],t={g:0,comm:0,ex:0,inv:0,paid:0,sent:0,sentN:0,draftN:0,sentList:[]};
   S.props.forEach(function(p){
-    var r=m.rows[p.name]||emptyRow(),c=calc(r,p.rate);
+    var r=m.rows[p.name]||emptyRow(),c=calc(r,p.rate,refAmt(p,r,m));
     t.g+=r.g;t.comm+=c.comm;t.ex+=c.ex;t.inv+=c.inv;
     if(r.st==='Paid')t.paid+=c.inv;
     if(r.st==='Sent'){t.sent+=c.inv;t.sentN++;t.sentList.push(p.name)}
@@ -475,7 +480,7 @@ function confetti(){
   for(var i=0;i<60;i++){var d=document.createElement('div');d.className='conf';d.style.left=Math.random()*100+'vw';d.style.background=cols[i%5];d.style.animationDelay=Math.random()*.4+'s';d.style.animationDuration=(1.2+Math.random()*1)+'s';document.body.appendChild(d);setTimeout(function(x){x.remove()},3000,d)}
 }
 function topTable(){
-  var m=M(),arr=S.props.map(function(p){var r=m.rows[p.name]||emptyRow();return{n:p.name,o:p.owner,st:r.st,inv:calc(r,p.rate).inv}});
+  var m=M(),arr=S.props.map(function(p){var r=m.rows[p.name]||emptyRow();return{n:p.name,o:p.owner,st:r.st,inv:calc(r,p.rate,refAmt(p,r,m)).inv}});
   arr.sort(function(a,b){return b.inv-a.inv});
   return'<div class="wrap"><table><thead><tr><th>Property</th><th>Owner</th><th class="r">Invoiced</th><th>Status</th></tr></thead><tbody>'+
     arr.slice(0,8).map(function(a){return'<tr class="'+(a.st==='Sent'?'sent':a.st==='Paid'?'paid':'')+'"><td>'+esc(a.n)+'</td><td>'+esc(a.o)+'</td><td class="r">'+fmt(a.inv)+'</td><td><span class="chip '+a.st+'">'+a.st+'</span></td></tr>'}).join('')+'</tbody></table></div>';
@@ -520,13 +525,13 @@ function onCell(e){
 }
 function refreshRow(i){
   var tr=document.querySelector('#ptab tr[data-i="'+i+'"]');if(!tr)return;
-  var p=S.props[i],c=calc(M().rows[p.name],p.rate);
+  var p=S.props[i],c=calc(M().rows[p.name],p.rate,refAmt(p,M().rows[p.name]));
   tr.querySelector('[data-c="comm"]').textContent=fmt(c.comm);
   tr.querySelector('[data-c="inv"] b').textContent=fmt(c.inv);
 }
 function refreshTotals(){
   var m=M(),s={g:0,comm:0,inv:0};EXP.forEach(function(e){s[e[0]]=0});
-  S.props.forEach(function(p){var r=m.rows[p.name],c=calc(r,p.rate);s.g+=r.g;s.comm+=c.comm;s.inv+=c.inv;EXP.forEach(function(e){s[e[0]]+=+r[e[0]]||0})});
+  S.props.forEach(function(p){var r=m.rows[p.name],c=calc(r,p.rate,refAmt(p,r,m));s.g+=r.g;s.comm+=c.comm;s.inv+=c.inv;EXP.forEach(function(e){s[e[0]]+=+r[e[0]]||0})});
   $('t-g').textContent=fmt(s.g);$('t-comm').textContent=fmt(s.comm);$('t-inv').textContent=fmt(s.inv);
   VEXP.forEach(function(e){$('t-'+e[0]).textContent=fmt(s[e[0]])});
 }
@@ -565,7 +570,7 @@ function pmv(k,p,key){
   var m=S.months[k];if(!m)return null;var r=m.rows[p.name];if(!r)return null;
   if(key==='g')return+r.g||0;
   if(key==='comm')return calc(r,p.rate).comm;
-  if(key==='inv')return calc(r,p.rate).inv;
+  if(key==='inv')return calc(r,p.rate,refAmt(p,r)).inv;
   if(key==='cl')return+r.cl||0;
   if(key==='cc')return+r.cc||0;
   if(key==='mnt')return r2((+r.ch||0)+(+r.gu||0)+(+r.tm||0)+(+r.hm||0)+(+r.mt||0));
@@ -1315,7 +1320,7 @@ function download(name,text,type){
 }
 $('btn-csv').onclick=function(){
   var m=M(),L=[['Property','Owner','Rate','Gross revenue'].concat(EXP.map(function(e){return e[1]})).concat(['Commission','Total invoiced','Status']).join(',')];
-  S.props.forEach(function(p){var r=m.rows[p.name],c=calc(r,p.rate);L.push(['"'+p.name.replace(/"/g,'""')+'"','"'+p.owner.replace(/"/g,'""')+'"',(p.rate*100)+'%',r.g].concat(EXP.map(function(e){return r[e[0]]||0})).concat([c.comm,c.inv,r.st]).join(','))});
+  S.props.forEach(function(p){var r=m.rows[p.name],c=calc(r,p.rate,refAmt(p,r,m));L.push(['"'+p.name.replace(/"/g,'""')+'"','"'+p.owner.replace(/"/g,'""')+'"',(p.rate*100)+'%',r.g].concat(EXP.map(function(e){return r[e[0]]||0})).concat([c.comm,c.inv,r.st]).join(','))});
   download('PBP_'+S.cur+'.csv',L.join('\n'),'text/csv');
 };
 $('btn-bak').onclick=function(){download('PBP_backup.json',JSON.stringify(S),'application/json')};
@@ -1355,7 +1360,8 @@ function invModel(i){
     var parts=[];AUTOD.forEach(function(x){if(+r[x[0]]>0)parts.push(x[1]+' '+fmt(+r[x[0]]))});
     n.m=parts.join(', ');
   }
-  return{i:i,p:p,r:r,rows:rows,amt:amt,cl:cl,comm:comm,sub:sub,sup:sup,mnt:mnt,lnd:lnd,oth:oth,due:r2(sub+oth),n:n};
+  var ref=refAmt(p,r,m);
+  return{i:i,p:p,r:r,rows:rows,amt:amt,cl:cl,comm:comm,sub:sub,sup:sup,mnt:mnt,lnd:lnd,oth:oth,ref:ref,due:r2(sub+oth-ref),n:n};
 }
 function sheet(d,edit){
   var p=d.p,co=coFor(p),n=d.n,nc=!(+p.cleanPer>0)&&!(d.cl>0),cs=nc?4:5;
@@ -1387,6 +1393,7 @@ function sheet(d,edit){
     line('Maintenance','mnt','m',d.mnt,n.m||'','What was fixed or serviced')+
     line('Landscaping','ls','l',d.lnd,n.l||'','')+
     '<div class="g4"><div class="gold r" style="grid-column:1/4">Other Expenses Total Cost</div><div class="r"><b'+id('oth')+'>'+fmt(d.oth)+'</b></div></div>'+
+    (d.ref>0?'<div class="g4"><div class="r gry" style="grid-column:1/4;font-style:italic">Less: Charles’s work, billed directly (shown for reference, no commission)</div><div class="r gry"'+id('ref')+'>'+fmt(-d.ref)+'</div></div>':'')+
     '<div class="due"><div class="l">Total Amount due</div><div class="v"'+id('due')+'>'+fmt(d.due)+'</div></div></div></div>';
 }
 function defMail(d){
@@ -1417,7 +1424,7 @@ function renderInvDetail(){
   var h='<div class="panel"><div class="row" style="justify-content:space-between"><div><b>'+esc(p.name)+'</b> <span class="muted">'+esc(p.owner)+'</span></div>'+
     '<div class="row"><label class="row muted">Status <select id="iv-st">'+['Draft','Sent','Paid'].map(function(s){return'<option'+(r.st===s?' selected':'')+'>'+s+'</option>'}).join('')+'</select></label><button class="pri" id="iv-pdf">Save as PDF</button><button id="iv-next">Next invoice</button></div></div>'+
     '<div class="muted" style="margin-top:6px">In the print window, set the destination to Save as PDF. The file name is filled in for you.</div></div>'+
-    '<div class="panel row"><button id="iv-add">Add booking</button><label class="row muted">Cleaning fee per stay <input type="number" step="0.01" style="width:90px" id="iv-cp" value="'+(p.cleanPer||0)+'"></label><button id="iv-applycp">Apply to all stays</button><span class="muted">Amounts and dates in the invoice are editable.</span></div>'+
+    '<div class="panel row"><button id="iv-add">Add booking</button><label class="row muted">Cleaning fee per stay <input type="number" step="0.01" style="width:90px" id="iv-cp" value="'+(p.cleanPer||0)+'"></label><button id="iv-applycp">Apply to all stays</button><label class="chk"><input type="checkbox" id="iv-chref"'+(p.chRef?' checked':'')+'>Charles billed directly (show for reference, not in total due)</label><span class="muted">Amounts and dates in the invoice are editable.</span></div>'+
     '<div class="panel row"><label class="row muted">Invoice header <select id="iv-co">'+Object.keys(S.companies).map(function(k){return'<option value="'+k+'"'+(p.co===k?' selected':'')+'>'+esc(S.companies[k].label||k)+'</option>'}).join('')+'</select></label><label class="row muted">Invoice for <input id="iv-for" style="width:260px" value="'+esc(p.invFor||'')+'" placeholder="'+esc(p.owner)+'"></label></div>'+
     '<div class="sheetbox">'+sheet(d,true)+'</div>'+
     '<div class="panel"><h2>Email draft</h2><div class="maps" style="grid-template-columns:1fr 1fr"><label>To<input id="mail-to" type="email" value="'+esc(p.email||'')+'" placeholder="owner@email.com"></label><label>Subject<input id="mail-subj" value="'+esc(subj)+'"></label></div>'+
@@ -1434,7 +1441,7 @@ function renderInvDetail(){
 function refreshInv(){
   var d=invModel(INV_SEL),p=d.p;
   d.rows.forEach(function(b,j){var e=$('iv-rc-'+j);if(e)e.textContent=fmt(r2((+b.a||0)*p.rate))});
-  [['tcl',d.cl],['tam',d.amt],['tco',d.comm],['sub',d.sub],['oth',d.oth],['due',d.due]].forEach(function(x){var e=$('iv-'+x[0]);if(e)e.textContent=fmt(x[1])});
+  [['ref',-d.ref],['tcl',d.cl],['tam',d.amt],['tco',d.comm],['sub',d.sub],['oth',d.oth],['due',d.due]].forEach(function(x){var e=$('iv-'+x[0]);if(e)e.textContent=fmt(x[1])});
   renderInvList();
   if(!MSG_EDITED&&$('mail-body'))$('mail-body').value=defMail(d);
 }
@@ -1502,6 +1509,7 @@ function onInvChange(e){
   var el=e.target,p=S.props[INV_SEL],r=M().rows[p.name];
   if(el.id==='iv-st'){r.st=el.value;save();renderInvList();return}
   if(el.id==='iv-co'){p.co=el.value;save();MSG_EDITED=false;renderInvDetail();renderInvList();return}
+  if(el.id==='iv-chref'){var pp=S.props[INV_SEL];pp.chRef=el.checked;save();renderInvDetail();renderInvList();return}
   if(el.id==='iv-round'){S.roundDown=el.checked;save();renderInvDetail();renderInvList();return}
   if(el.dataset.co){var kk=el.dataset.co.split('.');S.companies[kk[0]][kk[1]]=el.value;save();renderInvDetail();return}
   if(el.dataset.ex==='mnt'){
